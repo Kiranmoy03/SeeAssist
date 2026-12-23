@@ -10,7 +10,9 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -22,6 +24,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material3.TextButton
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -31,6 +34,9 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.Error
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Headphones
 import androidx.compose.material.icons.filled.Hearing
 import androidx.compose.material.icons.filled.Mic
@@ -47,8 +53,10 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -62,6 +70,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -71,22 +80,30 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Remove
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import com.example.model.AskState
+import com.example.model.AudioSourceMode
 import com.example.model.ConnectionStatus
 import com.example.model.FrameScoreResult
 import com.example.model.HandsFreePhase
 import com.example.model.HandsFreeState
+import com.example.model.MicrophoneDiagnostics
 import com.example.model.WakeMicStatus
 import com.example.model.WakeWordState
 import com.example.ui.theme.StatusError
 import com.example.ui.theme.StatusSuccess
 import com.example.ui.theme.StatusWarning
 import com.example.viewmodel.SeeAssistViewModel
+import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -109,6 +126,7 @@ fun MainScreen(
     val wakeWordState by viewModel.wakeWordState.collectAsState()
     val wakeWordDetectedPhrase by viewModel.wakeWordDetectedPhrase.collectAsState()
     val wakeMicStatus by viewModel.wakeMicStatus.collectAsState()
+    val microphoneDiagnostics by viewModel.microphoneDiagnostics.collectAsState()
 
     var showManualInput by remember { mutableStateOf(false) }
     var manualQuestionText by remember { mutableStateOf("") }
@@ -235,8 +253,12 @@ fun MainScreen(
                 wakeWordState = wakeWordState,
                 wakeWordPhrase = wakeWordDetectedPhrase,
                 wakeMicStatus = wakeMicStatus,
+                diagnostics = microphoneDiagnostics,
                 onStart = { handleStartHandsFree() },
-                onStop = { viewModel.stopHandsFree() }
+                onStop = { viewModel.stopHandsFree() },
+                onAudioSourceChange = { mode -> viewModel.setAudioSourceMode(mode) },
+                onTestAttemptChange = { increment -> viewModel.recordTestAttempt(increment) },
+                onResetTestStats = { viewModel.resetTestStats() }
             )
 
             // Primary Interaction Button: "Ask SeeAssist"
@@ -250,7 +272,7 @@ fun MainScreen(
             when (val state = askState) {
                 is AskState.Idle -> {
                     Text(
-                        text = "Press the large button above to ask a question using your Bluetooth earbud or phone mic.",
+                        text = "Press Ask to speak a question, capture ESP32 frames, and answer using on-phone LFM2.5. Requires offline speech recognition installed on Android.",
                         style = MaterialTheme.typography.bodyMedium,
                         textAlign = TextAlign.Center,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -347,6 +369,24 @@ fun MainScreen(
                                 Icon(Icons.Default.Send, contentDescription = "Send question")
                             }
                         }
+                        Spacer(modifier = Modifier.height(12.dp))
+                        OutlinedButton(
+                            onClick = {
+                                if (manualQuestionText.isNotBlank()) {
+                                    viewModel.askOfflineWithText(manualQuestionText)
+                                }
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("manual_offline_ask_button")
+                        ) {
+                            Text("Ask Offline with ESP32 (Test)")
+                        }
+                        Text(
+                            text = "Uses Wi-Fi only to reach the ESP32-CAM. Your trained LFM2.5 runs on the phone; no cloud AI request is made.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
                 }
             }
@@ -434,7 +474,7 @@ fun StatusOverviewCard(
             // Backend Status
             StatusRow(
                 icon = Icons.Default.Cloud,
-                label = "AI Backend",
+                label = "Legacy Cloud Backend (not needed)",
                 statusText = when {
                     isTestingBackend -> "Checking..."
                     backendStatus?.isConnected == true -> "Connected"
@@ -520,7 +560,7 @@ fun PrimaryAskButton(
         is AskState.FlushingCamera -> "Flushing Camera Buffer..."
         is AskState.CapturingFrames -> "Capturing ${askState.currentFrame} of ${askState.totalFrames}..."
         is AskState.SelectingBestFrame -> "Selecting Best Frame..."
-        is AskState.SendingToAI -> "Sending to AI..."
+        is AskState.SendingToAI -> "Processing Image..."
         is AskState.Analyzing -> "Analyzing..."
         is AskState.Speaking -> "Speaking Answer..."
         is AskState.Success -> "Ask Again"
@@ -679,7 +719,7 @@ fun ProgressDisplayCard(askState: AskState) {
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = "Backend router selecting VQA, OCR, or Object Detection",
+                        text = "Main Ask uses the on-phone LFM2.5 vision model. Offline speech recognition must be available.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -780,6 +820,15 @@ fun ResultDisplayCard(
             )
 
             Spacer(modifier = Modifier.height(16.dp))
+
+            if (successState.performanceDetails.isNotBlank()) {
+                Text(
+                    text = "AI performance: ${successState.performanceDetails}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(modifier = Modifier.height(12.dp))
+            }
 
             // Selected Best Frame Preview & Quality breakdown
             Text(
@@ -915,8 +964,12 @@ fun HandsFreeControlCard(
     wakeWordState: WakeWordState = WakeWordState.NONE,
     wakeWordPhrase: String? = null,
     wakeMicStatus: WakeMicStatus = WakeMicStatus(),
+    diagnostics: MicrophoneDiagnostics = MicrophoneDiagnostics(),
     onStart: () -> Unit,
-    onStop: () -> Unit
+    onStop: () -> Unit,
+    onAudioSourceChange: (AudioSourceMode) -> Unit = {},
+    onTestAttemptChange: (Boolean) -> Unit = {},
+    onResetTestStats: () -> Unit = {}
 ) {
     Card(
         modifier = Modifier
@@ -950,7 +1003,7 @@ fun HandsFreeControlCard(
                     )
                 }
 
-                // Status Badge: OFF, STARTING, LISTENING PHASES, ERROR, or WAKE WORD DETECTED
+                // Status Badge: OFF, STARTING, LISTENING PHASES, RECOVERING, ERROR, or WAKE WORD DETECTED
                 val (badgeText, badgeBg, badgeTextColor) = when {
                     wakeWordState == WakeWordState.DETECTED -> Triple(
                         "WAKE WORD DETECTED",
@@ -965,6 +1018,11 @@ fun HandsFreeControlCard(
                     handsFreeState == HandsFreeState.STARTING -> Triple(
                         "STARTING...",
                         StatusWarning.copy(alpha = 0.15f),
+                        StatusWarning
+                    )
+                    handsFreeState == HandsFreeState.RECOVERING -> Triple(
+                        "RECOVERING MIC...",
+                        StatusWarning.copy(alpha = 0.2f),
                         StatusWarning
                     )
                     handsFreeState == HandsFreeState.ERROR -> Triple(
@@ -1046,7 +1104,7 @@ fun HandsFreeControlCard(
             // Actual Wake Microphone Route Indicator (Bluetooth vs Phone mic fallback)
             Surface(
                 color = if (wakeMicStatus.isBluetooth) StatusSuccess.copy(alpha = 0.12f)
-                        else if (handsFreeState == HandsFreeState.LISTENING) StatusWarning.copy(alpha = 0.12f)
+                        else if (handsFreeState == HandsFreeState.LISTENING || handsFreeState == HandsFreeState.RECOVERING) StatusWarning.copy(alpha = 0.12f)
                         else MaterialTheme.colorScheme.surface,
                 shape = RoundedCornerShape(8.dp),
                 modifier = Modifier
@@ -1061,33 +1119,45 @@ fun HandsFreeControlCard(
                         imageVector = if (wakeMicStatus.isBluetooth) Icons.Default.Headphones else Icons.Default.Mic,
                         contentDescription = null,
                         tint = if (wakeMicStatus.isBluetooth) StatusSuccess
-                               else if (handsFreeState == HandsFreeState.LISTENING) StatusWarning
+                               else if (handsFreeState == HandsFreeState.LISTENING || handsFreeState == HandsFreeState.RECOVERING) StatusWarning
                                else MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(18.dp)
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = "Wake Mic: ${wakeMicStatus.description}",
+                        text = "Mic route: ${wakeMicStatus.description}",
                         style = MaterialTheme.typography.bodySmall,
                         fontWeight = FontWeight.Medium,
                         color = if (wakeMicStatus.isBluetooth) StatusSuccess
-                                else if (handsFreeState == HandsFreeState.LISTENING) StatusWarning
+                                else if (handsFreeState == HandsFreeState.LISTENING || handsFreeState == HandsFreeState.RECOVERING) StatusWarning
                                 else MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }
 
-            Spacer(modifier = Modifier.height(4.dp))
+            Spacer(modifier = Modifier.height(6.dp))
+
+            // Collapsible Microphone Diagnostics Section (Requirement 1, 2, 4)
+            MicrophoneDiagnosticsSection(
+                handsFreeState = handsFreeState,
+                diagnostics = diagnostics,
+                onAudioSourceChange = onAudioSourceChange,
+                onTestAttemptChange = onTestAttemptChange,
+                onResetTestStats = onResetTestStats
+            )
+
+            Spacer(modifier = Modifier.height(6.dp))
 
             val explanation = when {
                 wakeWordState == WakeWordState.DETECTED -> "Wake word detected: HEY SEE ASSIST! Prompting user..."
-                handsFreeState == HandsFreeState.OFF -> "Start background microphone service. Once active, the phone screen can be turned off while SeeAssist listens for \"Hey SeeAssist\"."
-                handsFreeState == HandsFreeState.STARTING -> "Starting microphone foreground service and initializing Sherpa-ONNX model..."
+                handsFreeState == HandsFreeState.OFF -> "Start once to listen for questions immediately. No wake word required. After each spoken answer, listening restarts until you press Stop Hands-Free."
+                handsFreeState == HandsFreeState.STARTING -> "Starting continuous on-device speech recognition..."
+                handsFreeState == HandsFreeState.RECOVERING -> "Microphone capture stalled. Attempting automatic recovery..."
                 handsFreeState == HandsFreeState.ERROR -> errorMessage ?: "An error occurred starting the hands-free audio service."
                 handsFreeState == HandsFreeState.LISTENING -> when (handsFreePhase) {
-                    HandsFreePhase.LISTENING_FOR_WAKE_WORD -> "Listening for \"Hey SeeAssist\" on-device. Phone screen may be turned off."
+                    HandsFreePhase.LISTENING_FOR_WAKE_WORD -> "Listening for your question. No wake word is required."
                     HandsFreePhase.LISTENING_FOR_COMMAND -> "Listening to your spoken question (e.g. 'What is in front of me?')..."
-                    HandsFreePhase.PROCESSING -> "Capturing camera frames, selecting best image, and querying AI backend..."
+                    HandsFreePhase.PROCESSING -> "Capturing ESP32 frames and processing the question with offline LFM2.5..."
                     HandsFreePhase.SPEAKING -> "Speaking answer aloud. Microphone will automatically resume listening afterward."
                 }
                 else -> ""
@@ -1121,7 +1191,7 @@ fun HandsFreeControlCard(
                         )
                     }
                 }
-                HandsFreeState.STARTING, HandsFreeState.LISTENING -> {
+                HandsFreeState.STARTING, HandsFreeState.LISTENING, HandsFreeState.RECOVERING -> {
                     Button(
                         onClick = onStop,
                         modifier = Modifier
@@ -1146,5 +1216,360 @@ fun HandsFreeControlCard(
                 }
             }
         }
+    }
+}
+
+/**
+ * Collapsible live diagnostic monitoring section for Hands-Free mode.
+ *
+ * Displays:
+ * - Actual active microphone hardware device
+ * - Whether AudioRecord is actively recording
+ * - Real-time input-level meter (RMS & dBFS) that visibly reacts when speaking
+ * - Seconds elapsed since the last positive audio buffer read
+ * - Sherpa ONNX KeywordSpotter decoder state
+ * - Last wake-word detection timestamp
+ * - Automatic recovery telemetry and capture errors
+ */
+@Composable
+fun MicrophoneDiagnosticsSection(
+    handsFreeState: HandsFreeState,
+    diagnostics: MicrophoneDiagnostics,
+    onAudioSourceChange: (AudioSourceMode) -> Unit = {},
+    onTestAttemptChange: (Boolean) -> Unit = {},
+    onResetTestStats: () -> Unit = {}
+) {
+    var isExpanded by rememberSaveable { mutableStateOf(false) }
+
+    Surface(
+        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.9f),
+        shape = RoundedCornerShape(10.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { isExpanded = !isExpanded }
+            .testTag("microphone_diagnostics_card")
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = Icons.Default.GraphicEq,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "Microphone Diagnostics",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (handsFreeState == HandsFreeState.LISTENING || handsFreeState == HandsFreeState.RECOVERING) {
+                        Surface(
+                            color = if (diagnostics.isStalled) StatusError.copy(alpha = 0.15f)
+                                    else if (diagnostics.isSpeechDetected) StatusSuccess.copy(alpha = 0.2f)
+                                    else if (diagnostics.inputLevelRms > 60) MaterialTheme.colorScheme.primaryContainer
+                                    else MaterialTheme.colorScheme.surfaceVariant,
+                            shape = RoundedCornerShape(6.dp)
+                        ) {
+                            Text(
+                                text = if (diagnostics.isStalled) "STALLED"
+                                       else if (diagnostics.isSpeechDetected) "VOICE (${diagnostics.inputLevelRms})"
+                                       else if (diagnostics.inputLevelRms > 0) "RMS: ${diagnostics.inputLevelRms}"
+                                       else "Quiet",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (diagnostics.isStalled) StatusError
+                                        else if (diagnostics.isSpeechDetected) StatusSuccess
+                                        else if (diagnostics.inputLevelRms > 60) MaterialTheme.colorScheme.onPrimaryContainer
+                                        else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(6.dp))
+                    }
+                    Icon(
+                        imageVector = if (isExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                        contentDescription = if (isExpanded) "Collapse" else "Expand",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+
+            // Real-time microphone input-level indicator based on actual PCM samples
+            // Visibly reacts when the user speaks into earbuds or phone mic
+            if (handsFreeState == HandsFreeState.LISTENING || handsFreeState == HandsFreeState.RECOVERING) {
+                Spacer(modifier = Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    LinearProgressIndicator(
+                        progress = { diagnostics.normalizedLevel },
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(8.dp)
+                            .clip(RoundedCornerShape(4.dp))
+                            .testTag("mic_input_level_bar"),
+                        color = when {
+                            diagnostics.peakLevel > 28000 -> StatusError
+                            diagnostics.isSpeechDetected -> StatusSuccess
+                            diagnostics.normalizedLevel > 0.04f -> MaterialTheme.colorScheme.primary
+                            else -> MaterialTheme.colorScheme.outlineVariant
+                        },
+                        trackColor = MaterialTheme.colorScheme.surfaceVariant
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "${diagnostics.inputLevelRms} RMS (${String.format(Locale.US, "%.0f", diagnostics.inputLevelDb)} dB)",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontFamily = FontFamily.Monospace,
+                        color = if (diagnostics.isSpeechDetected) StatusSuccess else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
+            AnimatedVisibility(visible = isExpanded) {
+                Column(modifier = Modifier.padding(top = 10.dp)) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                    Spacer(modifier = Modifier.height(8.dp))
+
+                    // 1. Audio Recording Source Selector (Requirement 2 & 4)
+                    Text(
+                        text = "Audio Capture Source",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = "Compare capture sources for realme Buds T110 wake-word sensitivity:",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        AudioSourceMode.values().forEach { mode ->
+                            val isSelected = diagnostics.audioSourceMode == mode
+                            Surface(
+                                color = if (isSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
+                                shape = RoundedCornerShape(8.dp),
+                                border = if (isSelected) BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary) else null,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clickable { onAudioSourceChange(mode) }
+                                    .testTag("source_selector_${mode.name.lowercase(Locale.ROOT)}")
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(8.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally
+                                ) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        if (isSelected) {
+                                            Icon(
+                                                imageVector = Icons.Default.Check,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(14.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(4.dp))
+                                        }
+                                        Text(
+                                            text = mode.shortName,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                            color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                                        )
+                                    }
+                                    Text(
+                                        text = mode.description,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        textAlign = TextAlign.Center
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(10.dp))
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f))
+                    Spacer(modifier = Modifier.height(8.dp))
+
+                    // 2. Controlled Wake-Word Test Area (Requirement 4)
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(8.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "Wake-Word Test Area",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                TextButton(
+                                    onClick = onResetTestStats,
+                                    modifier = Modifier.height(28.dp)
+                                ) {
+                                    Icon(Icons.Default.Refresh, contentDescription = "Reset Stats", modifier = Modifier.size(12.dp))
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text("Reset", style = MaterialTheme.typography.labelSmall)
+                                }
+                            }
+
+                            Text(
+                                text = "Test 'Hey SeeAssist' with earbuds worn normally vs close to mouth:",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+
+                            Spacer(modifier = Modifier.height(6.dp))
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                // Attempt logger buttons
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Surface(
+                                        shape = RoundedCornerShape(6.dp),
+                                        color = MaterialTheme.colorScheme.surface,
+                                        modifier = Modifier.clickable { onTestAttemptChange(false) }
+                                    ) {
+                                        Icon(Icons.Default.Remove, contentDescription = "Decrease attempt", modifier = Modifier.padding(4.dp).size(16.dp))
+                                    }
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = "${diagnostics.testAttemptsCount} Attempts",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Surface(
+                                        shape = RoundedCornerShape(6.dp),
+                                        color = MaterialTheme.colorScheme.primaryContainer,
+                                        modifier = Modifier.clickable { onTestAttemptChange(true) }
+                                    ) {
+                                        Icon(Icons.Default.Add, contentDescription = "Log attempt", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(4.dp).size(16.dp))
+                                    }
+                                }
+
+                                // Success rate badge
+                                val rateColor = when {
+                                    diagnostics.testAttemptsCount == 0 -> MaterialTheme.colorScheme.onSurfaceVariant
+                                    diagnostics.testDetectionRate >= 80f -> StatusSuccess
+                                    diagnostics.testDetectionRate >= 50f -> StatusWarning
+                                    else -> StatusError
+                                }
+                                Surface(
+                                    color = rateColor.copy(alpha = 0.15f),
+                                    shape = RoundedCornerShape(6.dp)
+                                ) {
+                                    Text(
+                                        text = "${diagnostics.testSuccessCount}/${diagnostics.testAttemptsCount} (${String.format(Locale.US, "%.0f", diagnostics.testDetectionRate)}%)",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = rateColor,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(10.dp))
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f))
+                    Spacer(modifier = Modifier.height(8.dp))
+
+                    // 3. Technical Telemetry Details
+                    DiagnosticItemRow("Active Hardware Mic", diagnostics.activeDeviceName)
+                    DiagnosticItemRow(
+                        "AudioRecord State",
+                        if (diagnostics.isRecording) "RECORDING (#${diagnostics.currentSessionId}, ${diagnostics.actualSampleRate}Hz Mono)" else "Inactive"
+                    )
+                    DiagnosticItemRow("Configured Source", diagnostics.audioSourceLabel)
+                    DiagnosticItemRow("Peak Amplitude", "${diagnostics.peakLevel} / 32767 (${if (diagnostics.isSpeechDetected) "Speech" else "Background"})")
+                    DiagnosticItemRow(
+                        "Seconds Since Last Read",
+                        if (diagnostics.isStalled) "${String.format(Locale.US, "%.1fs", diagnostics.secondsSinceLastRead)} (CONFIRMED STALL)"
+                        else "${String.format(Locale.US, "%.1fs", diagnostics.secondsSinceLastRead)}"
+                    )
+                    DiagnosticItemRow(
+                        "Sherpa ONNX Decoder",
+                        if (diagnostics.isDecoderActive) "Actively Processing (Continuous Stream)" else "Inactive / Stream Reset"
+                    )
+                    DiagnosticItemRow("Last Wake Detection", diagnostics.lastWakeWordDetectedText)
+                    DiagnosticItemRow(
+                        "Recovery Status",
+                        when {
+                            diagnostics.isRecovering -> "RECOVERING (${diagnostics.recoveryCount}/3)..."
+                            diagnostics.recoveryCount > 0 -> "Recovered ${diagnostics.recoveryCount}x (${diagnostics.recoveryReason ?: "Auto"})"
+                            else -> "Healthy (0 stalls)"
+                        }
+                    )
+                    DiagnosticItemRow(
+                        "Decoder Errors",
+                        diagnostics.lastDecoderError ?: "None",
+                        isError = diagnostics.lastDecoderError != null
+                    )
+                    DiagnosticItemRow(
+                        "Audio Read Errors",
+                        if (diagnostics.totalAudioErrors > 0) "${diagnostics.totalAudioErrors} errors (${diagnostics.lastError ?: ""})" else "0 errors",
+                        isError = diagnostics.totalAudioErrors > 0
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DiagnosticItemRow(
+    label: String,
+    value: String,
+    isError: Boolean = false
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 2.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Text(
+            text = value,
+            style = MaterialTheme.typography.bodySmall,
+            fontWeight = FontWeight.SemiBold,
+            color = if (isError) StatusError else MaterialTheme.colorScheme.onSurface
+        )
     }
 }

@@ -1,0 +1,30 @@
+*.iml
+.gradle
+.kotlin
+/local.properties
+/.idea/caches
+/.idea/libraries
+/.idea/modules.xml
+/.idea/workspace.xml
+/.idea/navEditor.xml
+/.idea/assetWizardSettings.xml
+.DS_Store
+/build
+/captures
+.externalNativeBuild
+.cxx
+local.properties
+.env
+debug.keystore
+
+# Downloaded, checksum-verified Android binaries
+/gradle/wrapper/gradle-wrapper.jar
+/app/libs/*.aar
+
+# Local native checkout and imported models
+/app/src/main/cpp/llama.cpp/
+/app/src/main/assets/**/*.onnx
+/app/src/main/assets/**/*.model
+*.gguf
+*.tflite
+*.jks

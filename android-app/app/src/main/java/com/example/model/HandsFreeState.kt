@@ -13,5 +13,6 @@ enum class HandsFreeState {
     OFF,
     STARTING,
     LISTENING,
+    RECOVERING,
     ERROR
 }

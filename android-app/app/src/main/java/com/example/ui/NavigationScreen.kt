@@ -1,8 +1,10 @@
 package com.example.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -10,234 +12,182 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.DirectionsWalk
-import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.Layers
-import androidx.compose.material.icons.filled.NearMe
-import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Alignment
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.example.navigation.NavigationModelStore
+import com.example.service.NavigationService
+import com.example.viewmodel.SeeAssistViewModel
+import kotlinx.coroutines.launch
 
+/**
+ * Navigation UI is just a controller for NavigationService. The foreground
+ * service, not this Compose screen, owns ESP32 frame capture and LiteRT/YOLO.
+ * Back/Home/lock screen must not cancel monitoring; use Stop Navigation.
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun NavigationScreen(
+    viewModel: SeeAssistViewModel,
     onNavigateBack: () -> Unit
 ) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val modelStore = remember(context) { NavigationModelStore(context.applicationContext) }
+    val state by NavigationService.uiState.collectAsState()
+
+    var modelInstalled by remember { mutableStateOf(modelStore.isInstalled()) }
+    var importing by remember { mutableStateOf(false) }
+    var importStatus by remember { mutableStateOf("") }
+
+    val importLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null && !state.active && !importing) {
+            importing = true
+            importStatus = "Copying YOLO model into private phone storage..."
+            scope.launch {
+                try {
+                    modelStore.importModel(uri)
+                    modelInstalled = modelStore.isInstalled()
+                    importStatus = if (modelInstalled) {
+                        "YOLO model imported. Connect to SeeAssist_Camera and press Start."
+                    } else {
+                        "The imported model did not pass verification."
+                    }
+                } catch (error: Exception) {
+                    importStatus = "Import failed: ${error.localizedMessage}"
+                } finally {
+                    importing = false
+                }
+            }
+        }
+    }
+
+    // Returning home leaves the user's explicit monitoring session running.
     BackHandler { onNavigateBack() }
 
     Scaffold(
         topBar = {
             TopAppBar(
-                title = {
-                    Text(
-                        text = "Navigation Mode",
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold
-                    )
-                },
+                title = { Text("Navigation Mode (Experimental)") },
                 navigationIcon = {
                     IconButton(
                         onClick = onNavigateBack,
-                        modifier = Modifier
-                            .testTag("nav_back_button")
-                            .semantics { contentDescription = "Return to Main Screen" }
+                        modifier = Modifier.testTag("nav_back_button")
                     ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = "Back"
-                        )
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface,
-                    titleContentColor = MaterialTheme.colorScheme.onSurface
+                    containerColor = MaterialTheme.colorScheme.surface
                 )
             )
         }
-    ) { innerPadding ->
+    ) { padding ->
         Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-                .verticalScroll(rememberScrollState())
-                .padding(20.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+            modifier = Modifier.fillMaxSize().padding(padding)
+                .verticalScroll(rememberScrollState()).padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            // Header Stage Notice
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(
-                    containerColor = MaterialTheme.colorScheme.primaryContainer,
-                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer
-                )
-            ) {
-                Column(modifier = Modifier.padding(20.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            imageVector = Icons.Default.NearMe,
-                            contentDescription = null,
-                            modifier = Modifier.size(28.dp)
-                        )
-                        Spacer(modifier = Modifier.width(10.dp))
-                        Text(
-                            text = "Next Development Stage",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                    Spacer(modifier = Modifier.height(8.dp))
+            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)) {
+                Row(modifier = Modifier.padding(14.dp)) {
+                    Icon(Icons.Default.Warning, contentDescription = null)
+                    Spacer(Modifier.padding(5.dp))
                     Text(
-                        text = "This mode is planned for the subsequent development milestone. For the current release, Ask Mode is the fully implemented primary feature.",
+                        "Prototype camera-relative object announcements only. Cannot determine distance or a safe walking path. Test while stationary, never rely on it for mobility.",
                         style = MaterialTheme.typography.bodyMedium
                     )
                 }
             }
 
-            // Planned Architecture Overview
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+            Text(
+                if (modelInstalled) "YOLO26n (320×320): Imported" else "YOLO26n (320×320): Not imported",
+                style = MaterialTheme.typography.titleMedium
+            )
+            OutlinedButton(
+                enabled = !state.active && !importing,
+                modifier = Modifier.fillMaxWidth().testTag("navigation_model_import"),
+                onClick = { importLauncher.launch(arrayOf("*/*")) }
             ) {
-                Column(modifier = Modifier.padding(18.dp)) {
-                    Text(
-                        text = "Planned Real-Time Architecture",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
-                    )
-
-                    Spacer(modifier = Modifier.height(14.dp))
-
-                    PlanFeatureRow(
-                        icon = Icons.Default.Layers,
-                        title = "Continuous ESP32 Frame Streaming",
-                        description = "Streaming lightweight frames directly from the glasses-mounted ESP32-CAM via local Wi-Fi."
-                    )
-
-                    Spacer(modifier = Modifier.height(12.dp))
-
-                    PlanFeatureRow(
-                        icon = Icons.Default.DirectionsWalk,
-                        title = "Fast YOLO26n Object Detection",
-                        description = "Real-time edge detection for obstacles, pedestrians, doorways, stairs, and furniture."
-                    )
-
-                    Spacer(modifier = Modifier.height(12.dp))
-
-                    PlanFeatureRow(
-                        icon = Icons.Default.Warning,
-                        title = "Left / Centre / Right Spatial Analysis",
-                        description = "Dividing the camera field of view into 3 distinct zones to detect where obstacles are located."
-                    )
-
-                    Spacer(modifier = Modifier.height(12.dp))
-
-                    PlanFeatureRow(
-                        icon = Icons.Default.VolumeUp,
-                        title = "Spoken Guidance via Bluetooth Earbud",
-                        description = "Spoken alerts such as: \"Person ahead\", \"Obstacle on the left\", \"Chair on the right\", \"Path ahead appears clear\"."
-                    )
-                }
+                Text(if (importing) "Importing..." else "Import yolo26n.tflite")
             }
 
-            // Notice about distance estimation & offline zero-cost execution
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
-            ) {
-                Row(
-                    modifier = Modifier.padding(16.dp),
-                    verticalAlignment = Alignment.Top
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Info,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.secondary,
-                        modifier = Modifier.size(24.dp)
-                    )
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Column {
-                        Text(
-                            text = "Design Principles",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Text(
-                            text = "• No GPS or Google Maps dependency.\n• No claim of millimeter physical distance estimation.\n• Zero-cost on-device or local PC execution.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+            Button(
+                enabled = modelInstalled && !importing,
+                modifier = Modifier.fillMaxWidth().height(58.dp)
+                    .testTag("navigation_start_stop"),
+                onClick = {
+                    if (state.active) {
+                        NavigationService.stop(context)
+                    } else {
+                        try {
+                            NavigationService.start(context, viewModel.esp32Ip.value)
+                            importStatus = ""
+                        } catch (error: Exception) {
+                            importStatus = "Could not start monitoring: ${error.localizedMessage}"
+                        }
                     }
                 }
+            ) {
+                Text(if (state.active) "Stop Navigation" else "Start Navigation")
             }
-        }
-    }
-}
 
-@Composable
-fun PlanFeatureRow(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    title: String,
-    description: String
-) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.Top
-    ) {
-        Surface(
-            shape = RoundedCornerShape(8.dp),
-            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.1f),
-            modifier = Modifier.size(36.dp)
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(20.dp)
+            Text(
+                "Start while the screen is unlocked. Afterwards you may lock the display and listen through Bluetooth earbuds. A foreground notification contains Stop Navigation. Prototype sessions stop automatically after 20 minutes.",
+                style = MaterialTheme.typography.bodySmall
+            )
+            if (importStatus.isNotBlank()) Text(importStatus)
+            Text(state.status, style = MaterialTheme.typography.bodyMedium)
+            state.inferenceMillis?.let { elapsed ->
+                Text("Last YOLO inference: ${elapsed} ms (camera transfer not included)")
+            }
+            Text("Detected objects (camera-relative positions):", style = MaterialTheme.typography.titleSmall)
+            Text(state.observations)
+
+            if (state.lastAnnouncement.isNotBlank()) {
+                Text("Latest spoken alert:", style = MaterialTheme.typography.titleSmall)
+                Text(state.lastAnnouncement)
+            }
+
+            // Preview is informative only. Monitoring continues without a visible UI.
+            state.preview?.let { bitmap ->
+                Image(
+                    bitmap = bitmap.asImageBitmap(),
+                    contentDescription = "Latest ESP32-CAM preview during supervised testing",
+                    modifier = Modifier.fillMaxWidth()
                 )
             }
-        }
-        Spacer(modifier = Modifier.width(12.dp))
-        Column {
             Text(
-                text = title,
-                style = MaterialTheme.typography.bodyMedium,
-                fontWeight = FontWeight.Bold
-            )
-            Spacer(modifier = Modifier.height(2.dp))
-            Text(
-                text = description,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                "LEFT, CENTRE and RIGHT refer to image position, not safe movement directions. Keep the device stationary while testing.",
+                style = MaterialTheme.typography.bodySmall
             )
         }
     }

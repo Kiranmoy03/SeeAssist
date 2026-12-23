@@ -1,17 +1,19 @@
-# Android app
+# SeeAssist Android app
 
-The SeeAssist Android client is being developed in Kotlin.
+Experimental wearable-camera assistance prototype. The Android client uses Kotlin, Jetpack Compose, ESP32-CAM capture over local Wi-Fi, and spoken feedback.
 
-The initial prototype supports camera-image retrieval from an ESP32-CAM, best-frame selection, spoken or typed questions, AI backend requests, and spoken answers.
+## Latest implementation
 
-The latest development work covers microphone status reporting, Bluetooth audio handling and a hands-free service. These changes were built in the development environment but still require testing on a physical Android device.
+- **Ask mode:** voice or typed question, selection of one of five fresh camera frames, on-device multimodal inference through llama.cpp / JNI with the imported fine-tuned LFM2.5-VL-3B GGUF and matching vision projector. The development Gradio backend remains an alternative.
+- **Navigation mode:** separately imports YOLO26n LiteRT/TFLite for camera-relative object observations (left, centre, right).
+- **Hands-free:** local sherpa-onnx wake-word detection, microphone diagnostics, Bluetooth audio routing and Android text-to-speech.
 
-**Source integrated:** The Kotlin app and Gradle launcher scripts are in this directory. Run `powershell -ExecutionPolicy Bypass -File .\scripts\setup-android-deps.ps1` from `android-app/` on Windows to fetch and verify the Gradle wrapper JAR and sherpa-onnx AAR. A clean-clone build still needs testing.
+Private Android CI successfully built the debug APK and ran unit tests for the source update. A fresh build of this public export and full physical-phone testing have not been independently verified. This is **not** a safety-certified navigation aid.
 
-Before committing the export:
-1. Remove machine-specific `local.properties`, signing credentials, generated `build/` directories and any hardcoded secrets.
-2. Run the dependency setup and verify Gradle sync and a real Android build.
-3. Document Android permissions, setup, how to run it and which features were actually tested.
-4. Run the app on a real phone and record the results.
+## Build and model setup
 
-See [current project status](../docs/PROJECT_STATUS.md).
+See [on-device AI setup](docs/ON_DEVICE_AI.md) for the pinned native runtime, SDK, dependencies and model imports. The source-only public repository intentionally omits private configuration, model weights, wake-word model binaries and downloaded libraries.
+
+Use your own ESP32-CAM and development backend addresses. Keep API keys, camera images and signing credentials out of Git. Speech recognition and TTS availability depend on device configuration; complete offline hands-free operation needs real-device validation.
+
+See [project status](../docs/PROJECT_STATUS.md) and [architecture](../docs/ARCHITECTURE.md).

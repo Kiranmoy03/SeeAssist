@@ -3,6 +3,7 @@ package com.example.audio
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
+import android.os.Build
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
@@ -28,6 +29,7 @@ class SpeechRecognitionManager(private val context: Context) {
         get() = SpeechRecognizer.isRecognitionAvailable(context)
 
     fun startListening(
+        preferOnDevice: Boolean = false,
         onStatusChanged: (String) -> Unit,
         onResult: (String) -> Unit,
         onError: (String) -> Unit
@@ -37,10 +39,21 @@ class SpeechRecognitionManager(private val context: Context) {
             return
         }
 
+        if (preferOnDevice && (Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
+                    !SpeechRecognizer.isOnDeviceRecognitionAvailable(context))) {
+            onError("Offline speech recognition is not installed or supported. Install an offline speech language pack or use the text-question fallback.")
+            return
+        }
+
         destroy()
 
         try {
-            speechRecognizer = SpeechRecognizer.createSpeechRecognizer(context).apply {
+            val recognizer = if (preferOnDevice) {
+                SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
+            } else {
+                SpeechRecognizer.createSpeechRecognizer(context)
+            }
+            speechRecognizer = recognizer.apply {
                 setRecognitionListener(object : RecognitionListener {
                     override fun onReadyForSpeech(params: Bundle?) {
                         onStatusChanged("Listening...")
@@ -94,6 +107,7 @@ class SpeechRecognitionManager(private val context: Context) {
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault().toLanguageTag())
                 putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
                 putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+                if (preferOnDevice) putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
             }
 
             onStatusChanged("Listening...")

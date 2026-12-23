@@ -22,7 +22,8 @@ sealed class AskState {
         val answer: String,
         val bestFrameBitmap: Bitmap,
         val frameScores: List<FrameScoreResult> = emptyList(),
-        val selectedIndex: Int = 0
+        val selectedIndex: Int = 0,
+        val performanceDetails: String = ""
     ) : AskState()
     data class Error(
         val message: String,

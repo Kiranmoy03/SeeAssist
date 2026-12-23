@@ -25,18 +25,35 @@ class SherpaWakeWordDetector {
         const val MODEL_DIR = "sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01"
         const val WAKE_PHRASE = "HEY SEE ASSIST"
         const val SAMPLE_RATE_HZ = 16000
+
+        // Baseline sensitivity parameters strictly preserved as requested
+        const val DEFAULT_KEYWORDS_SCORE = 2.0f
+        const val DEFAULT_KEYWORDS_THRESHOLD = 0.15f
+        const val DEFAULT_NUM_TRAILING_BLANKS = 1
+        const val DEFAULT_MAX_ACTIVE_PATHS = 4
     }
 
     private var spotter: KeywordSpotter? = null
     private var stream: OnlineStream? = null
 
     /**
+     * Most recent decoder error or null if healthy.
+     */
+    var lastError: String? = null
+        private set
+
+    /**
      * Initializes the KeywordSpotter once per hands-free session using AssetManager.
      * All steps are logged and protected against fatal crashes.
      */
-    fun initialize(assetManager: AssetManager): Result<Unit> {
+    fun initialize(
+        assetManager: AssetManager,
+        keywordsScore: Float = DEFAULT_KEYWORDS_SCORE,
+        keywordsThreshold: Float = DEFAULT_KEYWORDS_THRESHOLD
+    ): Result<Unit> {
         Log.i(TAG, "KWS STEP 1: Starting sherpa initialization")
         Log.i(TAG, "Device Supported ABIs: ${Build.SUPPORTED_ABIS.joinToString(", ")}")
+        lastError = null
 
         // Step 1: Verify all required assets before touching any native code
         val requiredAssets = listOf(
@@ -68,6 +85,7 @@ class SherpaWakeWordDetector {
         if (missingAsset != null) {
             val err = "Missing required KWS asset: $missingAsset"
             Log.e(TAG, err)
+            lastError = err
             return Result.failure(FileNotFoundException(err))
         }
         Log.i(TAG, "KWS STEP 2: Assets verified")
@@ -92,10 +110,12 @@ class SherpaWakeWordDetector {
         } catch (e: UnsatisfiedLinkError) {
             val err = "Failed to load sherpa-onnx native library: ${e.message}"
             Log.e(TAG, err, e)
+            lastError = err
             return Result.failure(e)
         } catch (t: Throwable) {
             val err = "Failed to load sherpa-onnx native library: ${t.message}"
             Log.e(TAG, err, t)
+            lastError = err
             return Result.failure(t)
         }
 
@@ -126,10 +146,10 @@ class SherpaWakeWordDetector {
                 featConfig = featConfig,
                 modelConfig = modelConfig,
                 keywordsFile = "$MODEL_DIR/keywords.txt",
-                keywordsScore = 2.0f,
-                keywordsThreshold = 0.15f,
-                numTrailingBlanks = 1,
-                maxActivePaths = 4
+                keywordsScore = keywordsScore,
+                keywordsThreshold = keywordsThreshold,
+                numTrailingBlanks = DEFAULT_NUM_TRAILING_BLANKS,
+                maxActivePaths = DEFAULT_MAX_ACTIVE_PATHS
             )
 
             Log.i(TAG, "Wake phrase: $WAKE_PHRASE")
@@ -160,40 +180,56 @@ class SherpaWakeWordDetector {
         } catch (e: UnsatisfiedLinkError) {
             val err = "Failed to load sherpa-onnx native library: ${e.message}"
             Log.e(TAG, err, e)
+            lastError = err
             release()
             return Result.failure(e)
         } catch (e: IllegalArgumentException) {
             val err = "Invalid KeywordSpotter parameter: ${e.message}"
             Log.e(TAG, err, e)
+            lastError = err
             release()
             return Result.failure(e)
         } catch (e: IllegalStateException) {
             val err = "Illegal state initializing KeywordSpotter: ${e.message}"
             Log.e(TAG, err, e)
+            lastError = err
             release()
             return Result.failure(e)
         } catch (e: Exception) {
             val err = "Failed to initialize KeywordSpotter: ${e.message}"
             Log.e(TAG, err, e)
+            lastError = err
             release()
             return Result.failure(e)
         } catch (t: Throwable) {
             val err = "Fatal error initializing KeywordSpotter: ${t.message}"
             Log.e(TAG, err, t)
+            lastError = err
             release()
             return Result.failure(t)
         }
     }
 
     /**
-     * Feeds 16 kHz Mono PCM ShortArray audio samples to the active stream.
+     * Feeds Mono PCM ShortArray audio samples to the active stream.
      * Converts to normalized FloatArray (sample / 32768.0f) and decodes.
      *
+     * @param shortSamples Raw 16-bit PCM samples
+     * @param count Number of valid samples in the buffer
+     * @param inputSampleRate Actual sample rate in Hz (defaults to 16000 Hz)
      * @return Detected keyword string if wake word detected, or null.
      */
-    fun processAudioSamples(shortSamples: ShortArray, count: Int): String? {
-        val activeStream = stream ?: return null
-        val activeSpotter = spotter ?: return null
+    fun processAudioSamples(
+        shortSamples: ShortArray,
+        count: Int,
+        inputSampleRate: Int = SAMPLE_RATE_HZ
+    ): String? {
+        val activeStream = stream
+        val activeSpotter = spotter
+
+        if (activeStream == null || activeSpotter == null) {
+            return null
+        }
 
         if (count <= 0) return null
 
@@ -203,7 +239,7 @@ class SherpaWakeWordDetector {
         }
 
         try {
-            activeStream.acceptWaveform(floatSamples, SAMPLE_RATE_HZ)
+            activeStream.acceptWaveform(floatSamples, inputSampleRate)
 
             while (activeSpotter.isReady(activeStream)) {
                 activeSpotter.decode(activeStream)
@@ -217,11 +253,23 @@ class SherpaWakeWordDetector {
                 }
             }
         } catch (e: Exception) {
-            Log.w(TAG, "Error during KeywordSpotter audio processing: ${e.message}")
+            val errMsg = "KeywordSpotter audio processing error: ${e.message}"
+            Log.e(TAG, errMsg, e)
+            lastError = errMsg
+        } catch (t: Throwable) {
+            val errMsg = "KeywordSpotter fatal decoding error: ${t.message}"
+            Log.e(TAG, errMsg, t)
+            lastError = errMsg
         }
 
         return null
     }
+
+    /**
+     * Indicates whether the underlying Sherpa-ONNX KeywordSpotter and active OnlineStream are ready.
+     */
+    val isDecoderActive: Boolean
+        get() = spotter != null && stream != null
 
     /**
      * Resets or recreates the OnlineStream for a new listening session.
@@ -233,8 +281,15 @@ class SherpaWakeWordDetector {
         } catch (e: Throwable) {
             Log.w(TAG, "Error releasing old OnlineStream: ${e.message}")
         }
-        stream = spotter?.createStream()
-        Log.i(TAG, "SherpaOnnx OnlineStream recreated/reset")
+        val newStream = spotter?.createStream()
+        stream = newStream
+        if (newStream == null && spotter != null) {
+            lastError = "Failed to create new OnlineStream from KeywordSpotter"
+            Log.e(TAG, lastError!!)
+        } else {
+            lastError = null
+            Log.i(TAG, "SherpaOnnx OnlineStream recreated/reset")
+        }
     }
 
     /**
@@ -254,6 +309,7 @@ class SherpaWakeWordDetector {
             Log.w(TAG, "Error releasing KeywordSpotter: ${e.message}")
         }
         spotter = null
+        lastError = null
         Log.i(TAG, "SherpaOnnx KeywordSpotter resources released")
     }
 }
