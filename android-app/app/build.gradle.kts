@@ -1,4 +1,6 @@
 import com.google.gms.googleservices.GoogleServicesPlugin.MissingGoogleServicesStrategy
+import java.net.HttpURLConnection
+import java.net.URI
 
 plugins {
   alias(libs.plugins.android.application)
@@ -11,6 +13,7 @@ plugins {
 android {
   namespace = "com.example"
   compileSdk { version = release(36) { minorApiLevel = 1 } }
+  ndkVersion = "27.2.12479018"
 
   defaultConfig {
     applicationId = "com.aistudio.seeassist.kxmpzq"
@@ -20,6 +23,8 @@ android {
     versionName = "1.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    ndk { abiFilters += listOf("arm64-v8a") }
+    externalNativeBuild { cmake { arguments += "-DCMAKE_BUILD_TYPE=Release" } }
   }
 
   signingConfigs {
@@ -44,6 +49,9 @@ android {
     sourceCompatibility = JavaVersion.VERSION_11
     targetCompatibility = JavaVersion.VERSION_11
   }
+  externalNativeBuild {
+    cmake { path = file("src/main/cpp/CMakeLists.txt"); version = "3.22.1" }
+  }
   buildFeatures {
     compose = true
     buildConfig = true
@@ -67,6 +75,28 @@ secrets {
 }
 
 googleServices { missingGoogleServicesStrategy = MissingGoogleServicesStrategy.WARN }
+
+val sherpaAarFile = file("libs/sherpa-onnx-1.13.8.aar")
+if (!sherpaAarFile.exists()) {
+  sherpaAarFile.parentFile.mkdirs()
+  println("Downloading sherpa-onnx-1.13.8.aar...")
+  val uri = URI("https://github.com/k2-fsa/sherpa-onnx/releases/download/v1.13.8/sherpa-onnx-1.13.8.aar")
+  var conn = uri.toURL().openConnection() as HttpURLConnection
+  conn.instanceFollowRedirects = true
+  var redirects = 0
+  while (redirects < 5 && (conn.responseCode == 301 || conn.responseCode == 302 || conn.responseCode == 303 || conn.responseCode == 307 || conn.responseCode == 308)) {
+    val location = conn.getHeaderField("Location")
+    conn.disconnect()
+    conn = URI(location).toURL().openConnection() as HttpURLConnection
+    redirects++
+  }
+  conn.inputStream.use { input ->
+    sherpaAarFile.outputStream().use { output ->
+      input.copyTo(output)
+    }
+  }
+  println("sherpa-onnx-1.13.8.aar downloaded successfully (${sherpaAarFile.length()} bytes)")
+}
 
 // Some unused dependencies are commented out below instead of being removed.
 // This makes it easy to add them back in the future if needed.
@@ -112,6 +142,8 @@ dependencies {
   implementation(libs.logging.interceptor)
   implementation(libs.moshi.kotlin)
   implementation(libs.okhttp)
+  // Bundled LiteRT for completely local YOLO26n inference, including without Google Play services.
+  implementation("org.tensorflow:tensorflow-lite:2.17.0")
   implementation(files("libs/sherpa-onnx-1.13.8.aar"))
   // implementation(libs.play.services.location)
   implementation(libs.retrofit)

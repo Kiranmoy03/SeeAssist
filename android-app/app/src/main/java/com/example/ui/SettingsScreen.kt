@@ -229,7 +229,7 @@ fun SettingsScreen(
                         value = inputBackendUrl,
                         onValueChange = { inputBackendUrl = it },
                         label = { Text("Backend URL") },
-                        placeholder = { Text("https://81adfc0cb8924119f5.gradio.live") },
+                        placeholder = { Text("https://example.gradio.live") },
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("backend_url_input"),
@@ -268,6 +268,9 @@ fun SettingsScreen(
                     }
                 }
             }
+
+            // Offline AI model imports (large files stay on device)
+            OfflineModelImportCard()
 
             // Student Architecture Notice
             Card(

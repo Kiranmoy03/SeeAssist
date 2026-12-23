@@ -20,10 +20,10 @@ Android phone
        |
        | image + question
        v
-Development AI backend (Google Colab / Gradio)
-  - visual question answering / scene description
-  - OCR for text
-  - object detection where appropriate
+Local Android inference (imported models)
+  - Ask mode: fine-tuned LFM2.5-VL-3B via llama.cpp
+  - Navigation mode: YOLO26n / LiteRT object observations
+  - Optional development backend: Colab / Gradio
        |
        | response
        v
@@ -41,7 +41,7 @@ The Android application uses Kotlin and Android speech/audio APIs. The hardware 
 
 **Verified in earlier prototype tests:** ESP32-CAM image capture, Android-to-camera communication, multi-frame image selection, spoken/typed questions, AI responses and spoken playback. See [prototype test notes](docs/PROTOTYPE_TESTS.md).
 
-**In development:** hands-free mode, wake-word detection, Bluetooth microphone handling and background operation. The Android code has been edited and built in the development environment, but reliable wake-word detection and full real-phone testing are still pending.
+**Latest Android update:** hands-free and wake-word code, native on-device question answering, a separate local YOLO navigation mode, model import and audio handling. Private Android CI passed the debug build and unit tests. Comprehensive real-device reliability testing remains pending.
 
 **Not yet validated as an assistive feature:** navigation and obstacle alerts, extended wearable battery operation, and real-world reliability testing.
 
@@ -57,7 +57,7 @@ colab/         Model/backend notes; notebook upload pending
 docs/          Test notes, architecture and project status
 ```
 
-**Android source:** The Kotlin app now lives in [`android-app/`](android-app/). Development continues in the private AI Studio-connected `seeassist-app` repository; a GitHub Actions workflow can propose Android updates here via pull requests. The ESP32 sketch, Python receiver and Colab notebook still need to be added. A clean Android build remains unverified. The Gradle launcher scripts are present; the wrapper JAR and sherpa-onnx AAR can be downloaded using the [checksum-verified Windows setup script](android-app/scripts/setup-android-deps.ps1).
+**Android source:** The Kotlin app now lives in [`android-app/`](android-app/). Development continues in the private `seeassist-app` repository; this source-only snapshot includes the latest reviewed Android update. The ESP32 sketch, Python receiver and Colab notebook still need to be added. A fresh build of this public export remains unverified. See the [native runtime and model setup guide](android-app/docs/ON_DEVICE_AI.md). The Gradle launcher scripts are present; the wrapper JAR and sherpa-onnx AAR can be downloaded using the [checksum-verified Windows setup script](android-app/scripts/setup-android-deps.ps1).
 
 ## Next steps
 

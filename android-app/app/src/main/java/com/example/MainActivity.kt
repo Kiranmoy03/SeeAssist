@@ -74,6 +74,7 @@ fun SeeAssistApp(viewModel: SeeAssistViewModel) {
             }
             AppScreen.Navigation -> {
                 NavigationScreen(
+                    viewModel = viewModel,
                     onNavigateBack = { currentScreen = AppScreen.Main }
                 )
             }

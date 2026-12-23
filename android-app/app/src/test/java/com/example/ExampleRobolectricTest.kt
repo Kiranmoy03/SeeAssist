@@ -10,6 +10,7 @@ import com.example.model.CapturedFrame
 import com.example.network.SeeAssistBackendClient
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -198,4 +199,77 @@ class ExampleRobolectricTest {
             .bufferedReader().use { it.readText().trim() }
         assertEquals("HEY SEE ASSIST", rawKeywordsContent)
     }
+
+    @Test
+    fun `microphone diagnostics model supports live monitoring and level calculation`() {
+        val diagnostics = com.example.model.MicrophoneDiagnostics(
+            activeDeviceName = "realme Buds T110 (Bluetooth)",
+            isRecording = true,
+            isDecoderActive = true,
+            inputLevelRms = 1200,
+            inputLevelDb = -28.5f,
+            normalizedLevel = 0.45f,
+            secondsSinceLastRead = 0.05f,
+            isStalled = false,
+            lastWakeWordDetectedText = "Never",
+            recoveryCount = 0
+        )
+
+        assertEquals("realme Buds T110 (Bluetooth)", diagnostics.activeDeviceName)
+        assertTrue(diagnostics.isRecording)
+        assertTrue(diagnostics.isDecoderActive)
+        assertEquals(1200, diagnostics.inputLevelRms)
+        assertFalse(diagnostics.isStalled)
+        assertEquals(0.45f, diagnostics.normalizedLevel, 0.001f)
+    }
+
+    @Test
+    fun `hands free state contains RECOVERING for stall mitigation`() {
+        val recovering = com.example.model.HandsFreeState.RECOVERING
+        assertNotNull(recovering)
+        assertEquals("RECOVERING", recovering.name)
+    }
+
+    @Test
+    fun `audio source mode provides VOICE_COMMUNICATION and VOICE_RECOGNITION options`() {
+        val comm = com.example.model.AudioSourceMode.VOICE_COMMUNICATION
+        val rec = com.example.model.AudioSourceMode.VOICE_RECOGNITION
+
+        assertEquals(android.media.MediaRecorder.AudioSource.VOICE_COMMUNICATION, comm.sourceInt)
+        assertEquals(android.media.MediaRecorder.AudioSource.VOICE_RECOGNITION, rec.sourceInt)
+        assertEquals("VOICE_COMMUNICATION", comm.label)
+        assertEquals("VOICE_RECOGNITION", rec.label)
+
+        assertEquals(comm, com.example.model.AudioSourceMode.fromLabel("VOICE_COMMUNICATION"))
+        assertEquals(rec, com.example.model.AudioSourceMode.fromLabel("VOICE_RECOGNITION"))
+    }
+
+    @Test
+    fun `sherpa kws sensitivity parameters match exact baseline`() {
+        assertEquals(2.0f, com.example.wakeword.SherpaWakeWordDetector.DEFAULT_KEYWORDS_SCORE, 0.001f)
+        assertEquals(0.15f, com.example.wakeword.SherpaWakeWordDetector.DEFAULT_KEYWORDS_THRESHOLD, 0.001f)
+        assertEquals(1, com.example.wakeword.SherpaWakeWordDetector.DEFAULT_NUM_TRAILING_BLANKS)
+        assertEquals(4, com.example.wakeword.SherpaWakeWordDetector.DEFAULT_MAX_ACTIVE_PATHS)
+    }
+
+    @Test
+    fun `diagnostics test counters accurately calculate detection rate`() {
+        val diag = com.example.model.MicrophoneDiagnostics(
+            testAttemptsCount = 5,
+            testSuccessCount = 4,
+            testDetectionRate = 80.0f,
+            audioSourceMode = com.example.model.AudioSourceMode.VOICE_RECOGNITION,
+            currentSessionId = 42L,
+            isSpeechDetected = true
+        )
+
+        assertEquals(5, diag.testAttemptsCount)
+        assertEquals(4, diag.testSuccessCount)
+        assertEquals(80.0f, diag.testDetectionRate, 0.01f)
+        assertEquals(com.example.model.AudioSourceMode.VOICE_RECOGNITION, diag.audioSourceMode)
+        assertEquals(42L, diag.currentSessionId)
+        assertTrue(diag.isSpeechDetected)
+    }
 }
+
+

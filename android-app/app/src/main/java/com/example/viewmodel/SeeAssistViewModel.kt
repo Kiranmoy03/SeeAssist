@@ -8,10 +8,13 @@ import com.example.audio.SpeechRecognitionManager
 import com.example.audio.TextToSpeechManager
 import com.example.camera.Esp32CameraClient
 import com.example.camera.FrameQualitySelector
+import com.example.offline.OfflineModelStore
+import com.example.offline.OfflineVqaEngine
 import com.example.model.AskState
 import com.example.model.ConnectionStatus
 import com.example.model.HandsFreePhase
 import com.example.model.HandsFreeState
+import com.example.model.MicrophoneDiagnostics
 import com.example.model.WakeMicStatus
 import com.example.model.WakeWordState
 import com.example.network.SeeAssistBackendClient
@@ -32,6 +35,8 @@ class SeeAssistViewModel(application: Application) : AndroidViewModel(applicatio
     private val esp32CameraClient = Esp32CameraClient()
     private val frameQualitySelector = FrameQualitySelector()
     private val backendClient = SeeAssistBackendClient()
+    private val offlineModelStore = OfflineModelStore(application)
+    private val offlineVqaEngine = OfflineVqaEngine()
 
     val bluetoothAudioManager = BluetoothAudioManager(application)
     val speechRecognitionManager = SpeechRecognitionManager(application)
@@ -70,11 +75,14 @@ class SeeAssistViewModel(application: Application) : AndroidViewModel(applicatio
     val wakeWordState: StateFlow<WakeWordState> = HandsFreeService.wakeWordState
     val wakeWordDetectedPhrase: StateFlow<String?> = HandsFreeService.wakeWordDetectedPhrase
     val wakeMicStatus: StateFlow<WakeMicStatus> = HandsFreeService.wakeMicStatus
+    val microphoneDiagnostics: StateFlow<MicrophoneDiagnostics> = HandsFreeService.diagnostics
 
     private val questionProcessor = SeeAssistQuestionProcessor(
         esp32CameraClient = esp32CameraClient,
         frameQualitySelector = frameQualitySelector,
-        backendClient = backendClient
+        backendClient = backendClient,
+        offlineModelStore = offlineModelStore,
+        offlineVqaEngine = offlineVqaEngine
     )
 
     private var currentExecutionJob: Job? = null
@@ -134,10 +142,8 @@ class SeeAssistViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
-    /**
-     * Entry point for Ask SeeAssist button.
-     * Prepares audio routing, then starts voice listening.
-     */
+    /** Main voice Ask routes recognized questions through trained on-device vision AI.
+     *  Offline speech recognition is preferred and required for this route. */
     fun startAskFlow() {
         // Prevent concurrent executions
         if (_askState.value !is AskState.Idle &&
@@ -153,15 +159,28 @@ class SeeAssistViewModel(application: Application) : AndroidViewModel(applicatio
         // Configure Bluetooth earbud microphone routing
         bluetoothAudioManager.updateAudioRouting()
 
+        // Start loading model weights while the user speaks the question.
+        // The engine is shared process-wide with Hands-Free and only loads once.
+        if (offlineModelStore.isInstalled(OfflineModelStore.Component.LANGUAGE) &&
+            offlineModelStore.isInstalled(OfflineModelStore.Component.VISION)) {
+            viewModelScope.launch {
+                offlineVqaEngine.prewarm(
+                    offlineModelStore.installedFile(OfflineModelStore.Component.LANGUAGE).absolutePath,
+                    offlineModelStore.installedFile(OfflineModelStore.Component.VISION).absolutePath
+                )
+            }
+        }
+
         // Stop any currently playing TTS
         textToSpeechManager.stop()
 
         _askState.value = AskState.Listening
 
         speechRecognitionManager.startListening(
+            preferOnDevice = true,
             onStatusChanged = { /* status handled by state */ },
             onResult = { recognizedText ->
-                processQuestion(recognizedText)
+                processQuestion(recognizedText, useOfflineModel = true)
             },
             onError = { errorMessage ->
                 _askState.value = AskState.Error(
@@ -179,7 +198,7 @@ class SeeAssistViewModel(application: Application) : AndroidViewModel(applicatio
      * Executes the camera capture, quality selection, and AI querying pipeline.
      * Reuses the shared SeeAssistQuestionProcessor (identical to Hands-Free command execution).
      */
-    fun processQuestion(question: String) {
+    fun processQuestion(question: String, useOfflineModel: Boolean = false) {
         currentExecutionJob = viewModelScope.launch {
             val currentIp = esp32Ip.value
             val currentBackend = backendUrl.value
@@ -188,6 +207,7 @@ class SeeAssistViewModel(application: Application) : AndroidViewModel(applicatio
                 question = question,
                 esp32Ip = currentIp,
                 backendUrl = currentBackend,
+                useOfflineModel = useOfflineModel,
                 onProgress = { state ->
                     _askState.value = state
                 }
@@ -221,7 +241,8 @@ class SeeAssistViewModel(application: Application) : AndroidViewModel(applicatio
                 answer = result.answer,
                 bestFrameBitmap = result.bestBitmap,
                 frameScores = result.allScores,
-                selectedIndex = result.selectedIndex
+                selectedIndex = result.selectedIndex,
+                performanceDetails = result.performanceDetails
             )
         }
     }
@@ -233,6 +254,14 @@ class SeeAssistViewModel(application: Application) : AndroidViewModel(applicatio
         if (question.isBlank()) return
         textToSpeechManager.stop()
         processQuestion(question.trim())
+    }
+
+    /** Runs a user-entered question with the real ESP32 camera and trained
+     *  LFM2.5 model, entirely locally (no Gradio request). */
+    fun askOfflineWithText(question: String) {
+        if (question.isBlank()) return
+        textToSpeechManager.stop()
+        processQuestion(question.trim(), useOfflineModel = true)
     }
 
     /**
@@ -258,6 +287,27 @@ class SeeAssistViewModel(application: Application) : AndroidViewModel(applicatio
      */
     fun stopHandsFree() {
         HandsFreeService.stop(getApplication())
+    }
+
+    /**
+     * Switches the hands-free recording source between VOICE_COMMUNICATION and VOICE_RECOGNITION.
+     */
+    fun setAudioSourceMode(mode: com.example.model.AudioSourceMode) {
+        HandsFreeService.setAudioSourceMode(getApplication(), mode)
+    }
+
+    /**
+     * Increments or decrements manual test attempt counter for wake-word verification.
+     */
+    fun recordTestAttempt(increment: Boolean = true) {
+        HandsFreeService.recordTestAttempt(increment)
+    }
+
+    /**
+     * Resets the wake-word test attempt and success counters.
+     */
+    fun resetTestStats() {
+        HandsFreeService.resetTestStats()
     }
 
     override fun onCleared() {
